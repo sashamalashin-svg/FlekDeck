@@ -226,8 +226,7 @@ struct FlekCertificateImportView: View {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         dismiss()
     }
-
-     private func problem(profile profileData: Data, certificate: Data) -> ImportProblem? {
+    private func problem(profile profileData: Data, certificate: Data) -> ImportProblem? {
         guard let profile = LCProvisioningProfile(data: profileData) else {
             return .profileInvalid
         }
@@ -250,7 +249,7 @@ struct FlekCertificateImportView: View {
         return nil
     }
 
-    private static var installedTeamID: String? {
+    private static var installedTeamID: String? {
         let task = SecTaskCreateFromSelf(nil)
         guard let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.team-identifier" as CFString, nil) else {
             return nil
@@ -258,6 +257,7 @@ struct FlekCertificateImportView: View {
         return value.takeRetainedValue() as? String
     }
 }
+
 
 /// The way to FlekDeck without importing anything: a FlekSt0re install, whose
 /// Development certificate comes already set up. Shown under the import form,
