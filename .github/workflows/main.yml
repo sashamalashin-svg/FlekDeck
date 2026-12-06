@@ -29,7 +29,37 @@ jobs:
               with open(path, "r", encoding="utf-8") as f:
                   content = f.read()
               if path.endswith("AppsWidgetConfiguration.swift"):
-                  content = 'import WidgetKit\nimport AppIntents\n\nstruct AppsWidgetConfiguration: WidgetConfigurationIntent {\n    static var title: LocalizedStringResource = "App"\n    static var description = IntentDescription("Launch an app.")\n    enum ShowMode: String, AppEnum {\n        case mostUsed, chosen\n        static var typeDisplayRepresentation: TypeDisplayRepresentation = "Show"\n        static var caseDisplayRepresentations: [ShowMode: DisplayRepresentation] = [.mostUsed: "Most Used", .chosen: "Chosen"]\n    }\n    struct AppEntityItem: AppEntity, Identifiable {\n        let id: String\n        var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(id)") }\n        static var typeDisplayRepresentation: TypeDisplayRepresentation = "App"\n        static var defaultQuery = AppEntityQuery()\n    }\n    struct AppEntityQuery: EntityQuery {\n        func entities(for identifiers: [String]) async throws -> [AppEntityItem] { [] }\n        func suggestedEntities() async throws -> [AppEntityItem] { [] }\n    }\n    @Parameter(title: "Show", default: .mostUsed)\n    var show: ShowMode\n    @Parameter(title: "Apps")\n    var apps: [AppEntityItem]?\n}\n'
+                  content = (
+                      "import WidgetKit\n"
+                      "import AppIntents\n\n"
+                      "struct AppsWidgetConfiguration: WidgetConfigurationIntent {\n"
+                      "    static var title: LocalizedStringResource = \"App\"\n"
+                      "    static var description = IntentDescription(\"Launch an app.\")\n\n"
+                      "    enum ShowMode: String, AppEnum {\n"
+                      "        case mostUsed, chosen, flekDeckOrder\n"
+                      "        static var typeDisplayRepresentation: TypeDisplayRepresentation = \"Show\"\n"
+                      "        static var caseDisplayRepresentations: [ShowMode: DisplayRepresentation] = [\n"
+                      "            .mostUsed: \"Most Used\",\n"
+                      "            .chosen: \"Chosen\",\n"
+                      "            .flekDeckOrder: \"FlekDeck Order\"\n"
+                      "        ]\n"
+                      "    }\n\n"
+                      "    @Parameter(title: \"Show\", default: .mostUsed)\n"
+                      "    var show: ShowMode\n\n"
+                      "    @Parameter(title: \"Apps\")\n"
+                      "    var apps: [WidgetAppEntity]?\n"
+                      "}\n\n"
+                      "struct WidgetAppEntity: AppEntity {\n"
+                      "    var id: String\n"
+                      "    static var typeDisplayRepresentation: TypeDisplayRepresentation = \"App\"\n"
+                      "    static var defaultQuery = WidgetAppEntityQuery()\n"
+                      "    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: \"\(id)\") }\n"
+                      "}\n\n"
+                      "struct WidgetAppEntityQuery: EntityQuery {\n"
+                      "    func entities(for identifiers: [String]) async throws -> [WidgetAppEntity] { [] }\n"
+                      "    func suggestedEntities() async throws -> [WidgetAppEntity] { [] }\n"
+                      "}\n"
+                  )
               else:
                   content = content.replace(".systemExtraLargePortrait", ".systemLarge")
               with open(path, "w", encoding="utf-8") as f:
@@ -39,7 +69,16 @@ jobs:
           if os.path.exists(sidebar_path):
               with open(sidebar_path, "r", encoding="utf-8") as f:
                   content = f.read()
-              compat_header = '#import <UIKit/UIKit.h>\n#ifndef UIVerticalBarEdge\ntypedef NS_ENUM(NSInteger, UIVerticalBarEdge) {\n    UIVerticalBarEdgeNone = 0,\n    UIVerticalBarEdgeLeading = 1,\n    UIVerticalBarEdgeTrailing = 2\n};\n#endif\n'
+              compat_header = (
+                  "#import <UIKit/UIKit.h>\n"
+                  "#ifndef UIVerticalBarEdge\n"
+                  "typedef NS_ENUM(NSInteger, UIVerticalBarEdge) {\n"
+                  "    UIVerticalBarEdgeNone = 0,\n"
+                  "    UIVerticalBarEdgeLeading = 1,\n"
+                  "    UIVerticalBarEdgeTrailing = 2\n"
+                  "};\n"
+                  "#endif\n"
+              )
               content = compat_header + content.replace("traits.verticalBarEdge", "0")
               with open(sidebar_path, "w", encoding="utf-8") as f:
                   f.write(content)
@@ -50,7 +89,7 @@ jobs:
               orig = content
               content = re.sub(r'@Environment\(\\\.toolbarVerticalEdge\)\s*private\s+var\s+(\w+)', r'private var \1: Int = 0', content)
               content = content.replace("traits.verticalBarEdge", "0")
-              content = content.replace('guard let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), urlToOpen != "" else {', 'let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString)\n                    guard !urlToOpen.isEmpty else {')
+              content = content.replace("guard let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), urlToOpen != \"\" else {", "let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString); guard let urlToOpen, !urlToOpen.isEmpty else {")
               if content != orig:
                   with open(path, "w", encoding="utf-8") as f:
                       f.write(content)
