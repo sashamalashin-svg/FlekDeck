@@ -20,10 +20,16 @@ jobs:
         with:
           xcode-version: 'latest-stable'
 
-      - name: Patch WidgetExtension iOS 27 API
+      - name: Remove WidgetExtension from target build
         run: |
-          sed -i '' 's/WidgetFamily.systemExtraLargePortrait/WidgetFamily.systemLarge/g' WidgetExtension/AppsWidget.swift
-          sed -i '' 's/.systemExtraLargePortrait/.systemLarge/g' WidgetExtension/AppsWidget.swift
+          python3 -c '
+          import re
+          with open("LiveContainer.xcodeproj/project.pbxproj", "r") as f:
+              text = f.read()
+          text = re.sub(r"[^\n]*WidgetExtension\.appex[^\n]*\n", "", text)
+          with open("LiveContainer.xcodeproj/project.pbxproj", "w") as f:
+              f.write(text)
+          '
 
       - name: Build unsigned IPA
         run: |
@@ -32,6 +38,7 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
+            IPHONEOS_DEPLOYMENT_TARGET=16.0 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
