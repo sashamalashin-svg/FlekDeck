@@ -20,76 +20,65 @@ jobs:
         with:
           xcode-version: 'latest-stable'
 
-      - name: Stub WidgetExtension & Patch iOS 27 SDK APIs
+      - name: Stub WidgetExtension
         run: |
-          cat << 'EOF' > patch_ios27.py
-          import glob, os
-
-          for f in glob.glob("WidgetExtension/*.swift"):
-              with open(f, "w") as fp:
-                  fp.write("import WidgetKit\nimport SwiftUI\n")
-
-          stub_path = "WidgetExtension/AppsWidget.swift"
-          if os.path.exists(stub_path):
-              with open(stub_path, "w") as fp:
-                  fp.write("""import WidgetKit
+          if [ -d "WidgetExtension" ]; then
+            find WidgetExtension -name "*.swift" -delete
+            cat << 'EOF' > WidgetExtension/WidgetStub.swift
+          import WidgetKit
           import SwiftUI
 
-          struct DummyProvider: TimelineProvider {
-              func placeholder(in context: Context) -> DummyEntry { DummyEntry(date: Date()) }
-              func getSnapshot(in context: Context, completion: @escaping (DummyEntry) -> ()) { completion(DummyEntry(date: Date())) }
-              func getTimeline(in context: Context, completion: @escaping (Timeline<DummyEntry>) -> ()) {
-                  completion(Timeline(entries: [DummyEntry(date: Date())], policy: .never))
+          struct StubEntry: TimelineEntry {
+              let date: Date
+          }
+
+          struct StubProvider: TimelineProvider {
+              func placeholder(in context: Context) -> StubEntry { StubEntry(date: Date()) }
+              func getSnapshot(in context: Context, completion: @escaping (StubEntry) -> ()) { completion(StubEntry(date: Date())) }
+              func getTimeline(in context: Context, completion: @escaping (Timeline<StubEntry>) -> ()) {
+                  completion(Timeline(entries: [StubEntry(date: Date())], policy: .never))
               }
           }
 
-          struct DummyEntry: TimelineEntry { let date: Date }
+          struct StubWidgetView: View {
+              var entry: StubProvider.Entry
+              var body: some View { Text("FlekDeck") }
+          }
 
           @main
-          struct AppsWidgetBundle: WidgetBundle {
-              var body: some Widget { DummyWidget() }
-          }
-
-          struct DummyWidget: Widget {
+          struct StubWidget: Widget {
+              let kind: String = "StubWidget"
               var body: some WidgetConfiguration {
-                  StaticConfiguration(kind: "AppsWidget", provider: DummyProvider()) { _ in Text("FlekDeck") }
+                  StaticConfiguration(kind: kind, provider: StubProvider()) { entry in
+                      StubWidgetView(entry: entry)
+                  }
               }
           }
-          """)
-
-          sidebar_path = "LiveContainer/Tweaks/LCGuestSideBar.m"
-          if os.path.exists(sidebar_path):
-              with open(sidebar_path, "r") as fp:
-                  code = fp.read()
-              shim = """#ifndef UIVerticalBarEdge
-          typedef NS_ENUM(NSInteger, UIVerticalBarEdge) {
-              UIVerticalBarEdgeUnspecified = 0,
-              UIVerticalBarEdgeLeading = 1,
-              UIVerticalBarEdgeTrailing = 2
-          };
-          #endif
-          """
-              code = shim + "\n" + code
-              code = code.replace(
-                  "UIVerticalBarEdge edge = traits.verticalBarEdge;",
-                  "UIVerticalBarEdge edge = [traits respondsToSelector:@selector(verticalBarEdge)] ? ((NSInteger (*)(id, SEL))[traits methodForSelector:@selector(verticalBarEdge)])(traits, @selector(verticalBarEdge)) : UIVerticalBarEdgeUnspecified;"
-              )
-              with open(sidebar_path, "w") as fp:
-                  fp.write(code)
           EOF
-          python3 patch_ios27.py
-          rm -f patch_ios27.py
+          fi
+
+      - name: Patch LCGuestSideBar for Xcode 26
+        run: |
+          python3 -c '
+          import os
+          path = "LiveContainer/Tweaks/LCGuestSideBar.m"
+          if os.path.exists(path):
+              with open(path, "r") as f:
+                  content = f.read()
+              if "UIVerticalBarEdge" in content and "typedef NS_ENUM" not in content:
+                  header = "#import <UIKit/UIKit.h>\ntypedef NS_ENUM(NSInteger, UIVerticalBarEdge) { UIVerticalBarEdgeUnspecified = 0, UIVerticalBarEdgeLeading = 1, UIVerticalBarEdgeTrailing = 2 };\n"
+                  content = header + content
+                  content = content.replace(
+                      "traits.verticalBarEdge",
+                      "([traits respondsToSelector:@selector(verticalBarEdge)] ? (UIVerticalBarEdge)((NSInteger (*)(id, SEL))[traits methodForSelector:@selector(verticalBarEdge)])(traits, @selector(verticalBarEdge)) : UIVerticalBarEdgeUnspecified)"
+                  )
+                  with open(path, "w") as f:
+                      f.write(content)
+          '
 
       - name: Build unsigned IPA
         run: |
-          xcodebuild -project LiveContainer.xcodeproj \
-            -scheme LiveContainer \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+          xcodebuild -project LiveContainer.xcodeproj             -scheme LiveContainer             -configuration Release             -sdk iphoneos             -derivedDataPath build             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""
           mkdir -p Payload
           cp -r build/Build/Products/Release-iphoneos/*.app Payload/
           zip -r output.ipa Payload
