@@ -25,14 +25,14 @@ jobs:
           python3 - << 'EOF'
           import os, glob, re
 
-          # 1. Patch WidgetExtension (keep shared models intact, replace AppsWidgetConfiguration.swift cleanly)
           for path in glob.glob("WidgetExtension/**/*.swift", recursive=True):
               with open(path, "r", encoding="utf-8") as f:
                   content = f.read()
               if path.endswith("AppsWidgetConfiguration.swift"):
                   content = (
                       "import WidgetKit\n"
-                      "import AppIntents\n\n"
+                      "import AppIntents\n"
+                      "import SwiftUI\n\n"
                       "struct AppsWidgetConfiguration: WidgetConfigurationIntent {\n"
                       "    static var title: LocalizedStringResource = \"App\"\n"
                       "    static var description = IntentDescription(\"Launch an app.\")\n\n"
@@ -40,27 +40,19 @@ jobs:
                       "        case mostUsed\n"
                       "        case chosen\n"
                       "        case flekDeckOrder\n"
-                      "        static var typeDisplayRepresentation: TypeDisplayRepresentation = \"Mode\"\n"
+                      "        static var typeDisplayRepresentation: TypeDisplayRepresentation = \"Show Mode\"\n"
                       "        static var caseDisplayRepresentations: [ShowMode: DisplayRepresentation] = [\n"
                       "            .mostUsed: \"Most Used\",\n"
                       "            .chosen: \"Chosen\",\n"
                       "            .flekDeckOrder: \"FlekDeck Order\"\n"
                       "        ]\n"
                       "    }\n\n"
+                      "    struct AppItem: Identifiable, Hashable {\n"
+                      "        let id: String\n"
+                      "    }\n\n"
                       "    @Parameter(title: \"Show\", default: .mostUsed)\n"
                       "    var show: ShowMode\n\n"
-                      "    @Parameter(title: \"Apps\")\n"
-                      "    var apps: [AppEntityStub]?\n"
-                      "}\n\n"
-                      "struct AppEntityStub: AppEntity {\n"
-                      "    static var typeDisplayRepresentation: TypeDisplayRepresentation = \"App\"\n"
-                      "    static var defaultQuery = AppEntityStubQuery()\n"
-                      "    var id: String\n"
-                      "    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: \"\(id)\") }\n"
-                      "}\n\n"
-                      "struct AppEntityStubQuery: EntityQuery {\n"
-                      "    func entities(for identifiers: [String]) async throws -> [AppEntityStub] { [] }\n"
-                      "    func suggestedEntities() async throws -> [AppEntityStub] { [] }\n"
+                      "    var apps: [AppItem]? { return nil }\n"
                       "}\n"
                   )
               else:
@@ -68,7 +60,6 @@ jobs:
               with open(path, "w", encoding="utf-8") as f:
                   f.write(content)
 
-          # 2. Patch LCGuestSideBar.m for UIVerticalBarEdge
           sidebar_path = "LiveContainer/Tweaks/LCGuestSideBar.m"
           if os.path.exists(sidebar_path):
               with open(sidebar_path, "r", encoding="utf-8") as f:
@@ -88,43 +79,28 @@ jobs:
               with open(sidebar_path, "w", encoding="utf-8") as f:
                   f.write(content)
 
-          # 3. Patch LiveContainerSwiftUI and MultitaskSupport iOS 27 APIs
-          for pattern in ["LiveContainerSwiftUI/**/*.swift", "MultitaskSupport/**/*.swift"]:
-              for path in glob.glob(pattern, recursive=True):
-                  with open(path, "r", encoding="utf-8") as f:
-                      content = f.read()
-                  orig = content
-                  # Replace @Environment(\.toolbarVerticalEdge) with Optional HorizontalEdge?
-                  content = re.sub(
-                      r'@Environment\(\\\.toolbarVerticalEdge\)\s*private\s+var\s+(\w+)',
-                      r'private var \1: HorizontalEdge? = nil',
-                      content
-                  )
-                  content = content.replace("traits.verticalBarEdge", "HorizontalEdge.leading")
-                  # Fix LCAppListView.swift:861 & 671
+          for path in glob.glob("**/*.swift", recursive=True):
+              with open(path, "r", encoding="utf-8") as f:
+                  content = f.read()
+              orig = content
+              content = re.sub(r'@Environment\(\\.toolbarVerticalEdge\)\s*private\s+var\s+(\w+)', r'private var \1: HorizontalEdge? = nil', content)
+              content = content.replace("traits.verticalBarEdge", "HorizontalEdge.leading")
+              if path.endswith("FlekDeckTheme.swift"):
+                  content = content.replace("private struct Observer: View", "struct Observer: View")
+                  content = re.sub(r'init\(current:\s*[^,]+,\s*edge:\s*Binding<HorizontalEdge\?>\)', 'init(current: HorizontalEdge? = nil, edge: Binding<HorizontalEdge?>)', content)
+              if path.endswith("LCAppListView.swift"):
                   content = content.replace(
                       'guard let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), urlToOpen != "" else {',
-                      'if let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), !urlToOpen.isEmpty {'
+                      'let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString) ?? ""\n            if urlToOpen.isEmpty {'
                   )
-                  content = content.replace(
-                      'set: { if !$0 { jitNotReadyMessage = nil } }',
-                      'set: { (val: Bool) in if !val { jitNotReadyMessage = nil } }'
-                  )
-                  if content != orig:
-                      with open(path, "w", encoding="utf-8") as f:
-                          f.write(content)
+              if content != orig:
+                  with open(path, "w", encoding="utf-8") as f:
+                      f.write(content)
           EOF
 
       - name: Build unsigned IPA
         run: |
-          xcodebuild -project LiveContainer.xcodeproj \
-            -scheme LiveContainer \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+          xcodebuild -project LiveContainer.xcodeproj             -scheme LiveContainer             -configuration Release             -sdk iphoneos             -derivedDataPath build             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""
           mkdir -p Payload
           cp -r build/Build/Products/Release-iphoneos/*.app Payload/
           zip -r output.ipa Payload
