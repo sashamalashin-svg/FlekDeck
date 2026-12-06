@@ -20,15 +20,18 @@ jobs:
         with:
           xcode-version: 'latest-stable'
 
-      - name: Remove WidgetExtension from project
+      - name: Stub WidgetExtension
         run: |
-          python3 -c '
-          with open("LiveContainer.xcodeproj/project.pbxproj", "r") as f:
-              text = f.read()
-          lines = [line for line in text.splitlines() if "WidgetExtension" not in line]
-          with open("LiveContainer.xcodeproj/project.pbxproj", "w") as f:
-              f.write("\n".join(lines))
-          '
+          if [ -d "WidgetExtension" ]; then
+            find WidgetExtension -name "*.swift" -exec sh -c '> "$1"' _ {} \;
+            printf '%s\n' \
+              'import WidgetKit' \
+              'import SwiftUI' \
+              '@main struct StubBundle: WidgetBundle { var body: some Widget { StubWidget() } }' \
+              'struct StubWidget: Widget { var body: some WidgetConfiguration { StaticConfiguration(kind: "Stub", provider: StubProvider()) { _ in EmptyView() } } }' \
+              'struct StubProvider: TimelineProvider { struct Entry: TimelineEntry { let date: Date }; func placeholder(in c: Context) -> Entry { Entry(date: Date()) }; func getSnapshot(in c: Context, completion: @escaping (Entry) -> Void) { completion(Entry(date: Date())) }; func getTimeline(in c: Context, completion: @escaping (Timeline<Entry>) -> Void) { completion(Timeline(entries: [Entry(date: Date())], policy: .never)) } }' \
+              > WidgetExtension/AppsWidget.swift
+          fi
 
       - name: Build unsigned IPA
         run: |
