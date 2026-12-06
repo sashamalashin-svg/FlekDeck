@@ -29,7 +29,7 @@ jobs:
               with open(path, "r", encoding="utf-8") as f:
                   content = f.read()
               if path.endswith("AppsWidgetConfiguration.swift"):
-                  content = 'import WidgetKit\nimport AppIntents\n\nstruct AppWidgetConfiguration: WidgetConfigurationIntent {\n    static var title: LocalizedStringResource = "App"\n    static var description = IntentDescription("Launch an app.")\n}\n'
+                  content = 'import WidgetKit\nimport AppIntents\n\nstruct AppsWidgetConfiguration: WidgetConfigurationIntent {\n    static var title: LocalizedStringResource = "App"\n    static var description = IntentDescription("Launch an app.")\n    enum ShowMode: String, AppEnum {\n        case mostUsed, chosen\n        static var typeDisplayRepresentation: TypeDisplayRepresentation = "Show"\n        static var caseDisplayRepresentations: [ShowMode: DisplayRepresentation] = [.mostUsed: "Most Used", .chosen: "Chosen"]\n    }\n    struct AppEntityItem: AppEntity, Identifiable {\n        let id: String\n        var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(id)") }\n        static var typeDisplayRepresentation: TypeDisplayRepresentation = "App"\n        static var defaultQuery = AppEntityQuery()\n    }\n    struct AppEntityQuery: EntityQuery {\n        func entities(for identifiers: [String]) async throws -> [AppEntityItem] { [] }\n        func suggestedEntities() async throws -> [AppEntityItem] { [] }\n    }\n    @Parameter(title: "Show", default: .mostUsed)\n    var show: ShowMode\n    @Parameter(title: "Apps")\n    var apps: [AppEntityItem]?\n}\n'
               else:
                   content = content.replace(".systemExtraLargePortrait", ".systemLarge")
               with open(path, "w", encoding="utf-8") as f:
@@ -50,7 +50,7 @@ jobs:
               orig = content
               content = re.sub(r'@Environment\(\\\.toolbarVerticalEdge\)\s*private\s+var\s+(\w+)', r'private var \1: Int = 0', content)
               content = content.replace("traits.verticalBarEdge", "0")
-              content = content.replace("guard let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), urlToOpen != \"\" else {", "let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString)\n                guard !urlToOpen.isEmpty else {")
+              content = content.replace('guard let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), urlToOpen != "" else {', 'let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString)\n                    guard !urlToOpen.isEmpty else {')
               if content != orig:
                   with open(path, "w", encoding="utf-8") as f:
                       f.write(content)
@@ -58,14 +58,7 @@ jobs:
 
       - name: Build unsigned IPA
         run: |
-          xcodebuild -project LiveContainer.xcodeproj \
-            -scheme LiveContainer \
-            -configuration Release \
-            -sdk iphoneos \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY=""
+          xcodebuild -project LiveContainer.xcodeproj -scheme LiveContainer -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
           mkdir -p Payload
           cp -r build/Build/Products/Release-iphoneos/*.app Payload/
           zip -r output.ipa Payload
