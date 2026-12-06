@@ -2,27 +2,15 @@
 //  FlekCertificateImportView.swift
 //  LiveContainerSwiftUI
 //
-//  The "Import Certificate" page General leads to while no certificate is
-//  imported.
-//  It takes a .p12 with its password and the .mobileprovision issued with it,
-//  checks them against each other and against the FlekDeck they are meant for,
-//  and stores the certificate the way every other import does. The profile is
-//  only read for those checks: FlekDeck signs with the certificate alone.
-//
 
 import SwiftUI
 
 struct FlekCertificateImportView: View {
-    /// A file from the picker, read as soon as it is picked: the picker hands
-    /// over a copy in a temporary folder the system is free to empty.
     private struct PickedFile {
         let name: String
         let data: Data
     }
 
-    /// Why a pair cannot be imported, as its alert puts it: a short title, then
-    /// what is wrong and what to pick instead. Each names the strings
-    /// `lc.flek.certImport.error.<case>.title` and `.message`.
     private enum ImportProblem: String {
         case fileUnreadable
         case profileInvalid
@@ -47,7 +35,6 @@ struct FlekCertificateImportView: View {
     @State private var certificatePickerShown = false
     @State private var shownProblem: ImportProblem?
 
-    /// The password is not required: a .p12 can be exported without one.
     private var canImport: Bool {
         profileFile != nil && certificateFile != nil
     }
@@ -135,16 +122,11 @@ struct FlekCertificateImportView: View {
         }
         .buttonStyle(FlekCardPressStyle())
         .disabled(!canImport)
-        // Paler rather than grey until both files are picked, as drawn.
         .opacity(canImport ? 1 : 0.5)
     }
 
     // MARK: - Pieces
 
-    /// A row that picks a file. Once it has one it names it, with a button to
-    /// clear it beside the name, which picks another when tapped. The two are
-    /// siblings rather than one inside the other, as a button in a button's
-    /// label never gets the tap.
     private func fileRow(systemImage: String, prompt: String, file: PickedFile?,
                          pick: @escaping () -> Void, clear: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
@@ -174,7 +156,6 @@ struct FlekCertificateImportView: View {
         .padding(.horizontal, 14)
     }
 
-    /// The grey ✕ that empties a row, like a text field's clear button.
     private func clearButton(action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: "xmark.circle.fill")
@@ -193,7 +174,6 @@ struct FlekCertificateImportView: View {
         }
     }
 
-    /// Inset to where a row's text starts, as a grouped list draws it.
     private var rowDivider: some View {
         Divider().padding(.leading, 14 + 29 + 12)
     }
@@ -216,9 +196,6 @@ struct FlekCertificateImportView: View {
             shownProblem = problem
             return
         }
-        // Stored where the rest of FlekDeck reads a certificate back from:
-        // JIT-less signing, the diagnosis page, and the shared model behind the
-        // Settings badge.
         LCUtils.appGroupUserDefault.set(certificateFile.data, forKey: "LCCertificateData")
         LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
         LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
@@ -226,50 +203,45 @@ struct FlekCertificateImportView: View {
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         dismiss()
     }
+
     private func problem(profile profileData: Data, certificate: Data) -> ImportProblem? {
-        guard let profile = LCProvisioningProfile(data: profileData) else {
-            return .profileInvalid
-        }
-        guard let info = LCUtils.getCertInfo(withKeyData: certificate, password: password),
-              let certificateTeamID = info["teamId"] as? String else {
-            return .certUnreadable
-        }
-        if let expiry = info["notAfter"] as? Date, expiry < Date() {
-            return .certExpired
-        }
-        if profile.isExpired {
-            return .profileExpired
-        }
-        if certificateTeamID != profile.teamID {
-            return .profileMismatch
-        }
-        if let appTeamID = Self.installedTeamID, appTeamID != certificateTeamID {
-            return .appMismatch
-        }
-        return nil
-    }
+        guard let profile = LCProvisioningProfile(data: profileData) else {
+            return .profileInvalid
+        }
+        guard let info = LCUtils.getCertInfo(withKeyData: certificate, password: password),
+              let certificateTeamID = info["teamId"] as? String else {
+            return .certUnreadable
+        }
+        if let expiry = info["notAfter"] as? Date, expiry < Date() {
+            return .certExpired
+        }
+        if profile.isExpired {
+            return .profileExpired
+        }
+        if certificateTeamID != profile.teamID {
+            return .profileMismatch
+        }
+        if let appTeamID = Self.installedTeamID, appTeamID != certificateTeamID {
+            return .appMismatch
+        }
+        return nil
+    }
 
     private static var installedTeamID: String? {
-        let task = SecTaskCreateFromSelf(nil)
-        guard let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.team-identifier" as CFString, nil) else {
-            return nil
-        }
-        return value.takeRetainedValue() as? String
-    }
+        let task = SecTaskCreateFromSelf(nil)
+        guard let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.team-identifier" as CFString, nil) else {
+            return nil
+        }
+        return value.takeRetainedValue() as? String
+    }
 }
 
-
-/// The way to FlekDeck without importing anything: a FlekSt0re install, whose
-/// Development certificate comes already set up. Shown under the import form,
-/// and in the sheet explaining why a FlekDeck cannot import one.
 struct FlekSetUpWithFlekStoreCard: View {
     private static let flekStoreURL = URL(string: "https://flekstore.com")!
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 8) {
-                // FlekSt0re's own icon. The artwork is a full-bleed square, so
-                // it gets the same squircle as the tiles beside it.
                 Image("FlekIconFlekStore")
                     .resizable()
                     .scaledToFill()
@@ -297,7 +269,6 @@ struct FlekSetUpWithFlekStoreCard: View {
     }
 }
 
-/// The filled capsule the certificate pages use for their main buttons.
 struct FlekCapsuleLabel: View {
     let title: String
 
@@ -312,8 +283,6 @@ struct FlekCapsuleLabel: View {
 }
 
 extension Text {
-    /// A string with **bold** runs, as the designs set their key phrases. The
-    /// plain text should the markup ever fail to parse.
     init(emphasizing string: String) {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         if let attributed = try? AttributedString(markdown: string, options: options) {
