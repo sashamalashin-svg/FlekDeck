@@ -1,14 +1,15 @@
 name: Build iOS App
 
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
 
 jobs:
   build:
     runs-on: macos-latest
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -20,89 +21,84 @@ jobs:
         with:
           xcode-version: 'latest-stable'
 
-      - name: Patch Xcode 26.6 compatibility
+      - name: Apply iOS 26 compatibility patches
         run: |
-          python3 - << 'EOF'
-          import os, glob, re
+          python3 -c '
+          import os, re
 
-          for path in glob.glob("WidgetExtension/**/*.swift", recursive=True):
-              with open(path, "r", encoding="utf-8") as f:
-                  content = f.read()
-              if path.endswith("AppsWidgetConfiguration.swift"):
-                  content = (
-                      "import WidgetKit\n"
-                      "import AppIntents\n"
-                      "import SwiftUI\n\n"
-                      "struct AppsWidgetConfiguration: WidgetConfigurationIntent {\n"
-                      "    static var title: LocalizedStringResource = \"App\"\n"
-                      "    static var description = IntentDescription(\"Launch an app.\")\n\n"
-                      "    enum ShowMode: String, AppEnum {\n"
-                      "        case mostUsed\n"
-                      "        case chosen\n"
-                      "        case flekDeckOrder\n"
-                      "        static var typeDisplayRepresentation: TypeDisplayRepresentation = \"Show Mode\"\n"
-                      "        static var caseDisplayRepresentations: [ShowMode: DisplayRepresentation] = [\n"
-                      "            .mostUsed: \"Most Used\",\n"
-                      "            .chosen: \"Chosen\",\n"
-                      "            .flekDeckOrder: \"FlekDeck Order\"\n"
-                      "        ]\n"
-                      "    }\n\n"
-                      "    struct AppItem: Identifiable, Hashable {\n"
-                      "        let id: String\n"
-                      "    }\n\n"
-                      "    @Parameter(title: \"Show\", default: .mostUsed)\n"
-                      "    var show: ShowMode\n\n"
-                      "    var apps: [AppItem]? { return nil }\n"
-                      "}\n"
-                  )
-              else:
-                  content = content.replace(".systemExtraLargePortrait", ".systemLarge")
-              with open(path, "w", encoding="utf-8") as f:
-                  f.write(content)
+          # 1. Patch WidgetExtension/AppsWidget.swift
+          w_path = "WidgetExtension/AppsWidget.swift"
+          if os.path.exists(w_path):
+              with open(w_path, "r") as f:
+                  c = f.read()
+              c = c.replace(".systemExtraLargePortrait", ".systemLarge")
+              with open(w_path, "w") as f:
+                  f.write(c)
 
-          sidebar_path = "LiveContainer/Tweaks/LCGuestSideBar.m"
-          if os.path.exists(sidebar_path):
-              with open(sidebar_path, "r", encoding="utf-8") as f:
-                  content = f.read()
-              compat_header = (
-                  "#import <UIKit/UIKit.h>\n"
-                  "#ifndef UIVerticalBarEdge\n"
-                  "typedef NS_ENUM(NSInteger, UIVerticalBarEdge) {\n"
-                  "    UIVerticalBarEdgeUnspecified = 0,\n"
-                  "    UIVerticalBarEdgeNone = 0,\n"
-                  "    UIVerticalBarEdgeLeading = 1,\n"
-                  "    UIVerticalBarEdgeTrailing = 2\n"
-                  "};\n"
-                  "#endif\n"
-              )
-              content = compat_header + content.replace("traits.verticalBarEdge", "0")
-              with open(sidebar_path, "w", encoding="utf-8") as f:
-                  f.write(content)
+          # 2. Patch WidgetExtension/AppsWidgetConfiguration.swift
+          wc_path = "WidgetExtension/AppsWidgetConfiguration.swift"
+          if os.path.exists(wc_path):
+              stub = "import WidgetKit\nimport AppIntents\n\nstruct AppsWidgetConfiguration: WidgetConfigurationIntent {\n    static var title: LocalizedStringResource = \"Apps\"\n    enum ShowMode: String, AppEnum {\n        case mostUsed, chosen, flekDeckOrder\n        static var typeDisplayRepresentation: TypeDisplayRepresentation = \"Show\"\n        static var caseDisplayRepresentations: [ShowMode: DisplayRepresentation] = [.mostUsed: \"Most Used\", .chosen: \"Chosen\", .flekDeckOrder: \"FlekDeck Order\"]\n    }\n    @Parameter(title: \"Show\", default: .mostUsed)\n    var show: ShowMode\n    @Parameter(title: \"Apps\")\n    var apps: [WidgetAppEntity]?\n}\n"
+              with open(wc_path, "w") as f:
+                  f.write(stub)
 
-          for path in glob.glob("**/*.swift", recursive=True):
-              with open(path, "r", encoding="utf-8") as f:
-                  content = f.read()
-              orig = content
-              content = re.sub(r'@Environment\(\\.toolbarVerticalEdge\)\s*private\s+var\s+(\w+)', r'private var \1: HorizontalEdge? = nil', content)
-              content = content.replace("traits.verticalBarEdge", "HorizontalEdge.leading")
-              if path.endswith("FlekDeckTheme.swift"):
-                  content = content.replace("private struct Observer: View", "struct Observer: View")
-                  content = re.sub(r'init\(current:\s*[^,]+,\s*edge:\s*Binding<HorizontalEdge\?>\)', 'init(current: HorizontalEdge? = nil, edge: Binding<HorizontalEdge?>)', content)
-              if path.endswith("LCAppListView.swift"):
-                  content = content.replace(
-                      'guard let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), urlToOpen != "" else {',
-                      'let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString) ?? ""\n            if urlToOpen.isEmpty {'
-                  )
-              if content != orig:
-                  with open(path, "w", encoding="utf-8") as f:
-                      f.write(content)
-          EOF
+          # 3. Patch LiveContainer/Tweaks/LCGuestSideBar.m
+          sb_path = "LiveContainer/Tweaks/LCGuestSideBar.m"
+          if os.path.exists(sb_path):
+              with open(sb_path, "r") as f:
+                  c = f.read()
+              header = "#import <UIKit/UIKit.h>\ntypedef NS_ENUM(NSInteger, UIVerticalBarEdge) { UIVerticalBarEdgeUnspecified = 0, UIVerticalBarEdgeNone = 0, UIVerticalBarEdgeLeading = 1, UIVerticalBarEdgeTrailing = 2 };\n"
+              c = header + c.replace("traits.verticalBarEdge", "UIVerticalBarEdgeLeading")
+              with open(sb_path, "w") as f:
+                  f.write(c)
+
+          # 4. Patch FlekDeckTheme.swift (make Observer init public & accept edge alone)
+          th_path = "LiveContainerSwiftUI/FlekDeck/Design/FlekDeckTheme.swift"
+          if os.path.exists(th_path):
+              with open(th_path, "r") as f:
+                  c = f.read()
+              c = c.replace("private struct Observer: View", "struct Observer: View")
+              c = c.replace("init(current: ", "init(current: Bool = false, ")
+              c = c.replace(".toolbarVerticalEdge", "(nil as HorizontalEdge?)")
+              with open(th_path, "w") as f:
+                  f.write(c)
+
+          # 5. Patch FlekInstallerView.swift
+          ins_path = "LiveContainerSwiftUI/FlekDeck/Install/FlekInstallerView.swift"
+          if os.path.exists(ins_path):
+              with open(ins_path, "r") as f:
+                  c = f.read()
+              c = c.replace(".toolbarVerticalEdge", "(nil as HorizontalEdge?)")
+              with open(ins_path, "w") as f:
+                  f.write(c)
+
+          # 6. Patch MultitaskDockView.swift
+          md_path = "LiveContainerSwiftUI/MultitaskSupport/MultitaskDockView.swift"
+          if os.path.exists(md_path):
+              with open(md_path, "r") as f:
+                  c = f.read()
+              c = c.replace("traits.verticalBarEdge", "HorizontalEdge.leading")
+              with open(md_path, "w") as f:
+                  f.write(c)
+
+          # 7. Patch LCAppListView.swift (simplify type-checking on lines 855-875)
+          al_path = "LiveContainerSwiftUI/Views/AppList/LCAppListView.swift"
+          if os.path.exists(al_path):
+              with open(al_path, "r") as f:
+                  lines = f.readlines()
+              for idx, line in enumerate(lines):
+                  if "if !urlToOpen.isEmpty" in line:
+                      indent = line[:len(line) - len(line.lstrip())]
+                      lines[idx] = f"{indent}if let u = urlToOpen as String?, !u.isEmpty {{\n"
+              with open(al_path, "w") as f:
+                  f.writelines(lines)
+          '
 
       - name: Build unsigned IPA
         run: |
           xcodebuild -project LiveContainer.xcodeproj             -scheme LiveContainer             -configuration Release             -sdk iphoneos             -derivedDataPath build             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""
           mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/*.app Payload/
+          cp -r build/Build/Products/Release-iphoneos/LiveContainer.app Payload/
           zip -r output.ipa Payload
 
       - name: Upload IPA artifact
