@@ -25,51 +25,32 @@ jobs:
           python3 - << 'EOF'
           import os, glob, re
 
-          # 1. Patch WidgetExtension (keep shared models intact, replace AppsWidgetConfiguration.swift cleanly)
           for path in glob.glob("WidgetExtension/**/*.swift", recursive=True):
               with open(path, "r", encoding="utf-8") as f:
                   content = f.read()
               if path.endswith("AppsWidgetConfiguration.swift"):
-                  content = '''import WidgetKit
-          import AppIntents
-
-          struct AppWidgetConfiguration: WidgetConfigurationIntent {
-              static var title: LocalizedStringResource = "App"
-              static var description = IntentDescription("Launch an app.")
-          }
-          '''
+                  content = 'import WidgetKit\nimport AppIntents\n\nstruct AppWidgetConfiguration: WidgetConfigurationIntent {\n    static var title: LocalizedStringResource = "App"\n    static var description = IntentDescription("Launch an app.")\n}\n'
               else:
                   content = content.replace(".systemExtraLargePortrait", ".systemLarge")
               with open(path, "w", encoding="utf-8") as f:
                   f.write(content)
 
-          # 2. Patch LCGuestSideBar.m for UIVerticalBarEdge
           sidebar_path = "LiveContainer/Tweaks/LCGuestSideBar.m"
           if os.path.exists(sidebar_path):
               with open(sidebar_path, "r", encoding="utf-8") as f:
                   content = f.read()
-              compat_header = '''#import <UIKit/UIKit.h>
-          #ifndef UIVerticalBarEdge
-          typedef NS_ENUM(NSInteger, UIVerticalBarEdge) {
-              UIVerticalBarEdgeNone = 0,
-              UIVerticalBarEdgeLeading = 1,
-              UIVerticalBarEdgeTrailing = 2
-          };
-          #endif
-          '''
+              compat_header = '#import <UIKit/UIKit.h>\n#ifndef UIVerticalBarEdge\ntypedef NS_ENUM(NSInteger, UIVerticalBarEdge) {\n    UIVerticalBarEdgeNone = 0,\n    UIVerticalBarEdgeLeading = 1,\n    UIVerticalBarEdgeTrailing = 2\n};\n#endif\n'
               content = compat_header + content.replace("traits.verticalBarEdge", "0")
               with open(sidebar_path, "w", encoding="utf-8") as f:
                   f.write(content)
 
-          # 3. Patch LiveContainerSwiftUI iOS 27 APIs and complex type-check
           for path in glob.glob("LiveContainerSwiftUI/**/*.swift", recursive=True):
               with open(path, "r", encoding="utf-8") as f:
                   content = f.read()
               orig = content
-              content = re.sub(r'@Environment\(\\.toolbarVerticalEdge\)\s*private\s+var\s+(\w+)', r'private var : Int = 0', content)
+              content = re.sub(r'@Environment\(\\\.toolbarVerticalEdge\)\s*private\s+var\s+(\w+)', r'private var \1: Int = 0', content)
               content = content.replace("traits.verticalBarEdge", "0")
-              content = content.replace("guard let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), urlToOpen != "" else {", "let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString)
-            guard let urlToOpen, !urlToOpen.isEmpty else {")
+              content = content.replace("guard let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), urlToOpen != \"\" else {", "let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString)\n                guard !urlToOpen.isEmpty else {")
               if content != orig:
                   with open(path, "w", encoding="utf-8") as f:
                       f.write(content)
@@ -77,7 +58,14 @@ jobs:
 
       - name: Build unsigned IPA
         run: |
-          xcodebuild -project LiveContainer.xcodeproj             -scheme LiveContainer             -configuration Release             -sdk iphoneos             -derivedDataPath build             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""
+          xcodebuild -project LiveContainer.xcodeproj \
+            -scheme LiveContainer \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY=""
           mkdir -p Payload
           cp -r build/Build/Products/Release-iphoneos/*.app Payload/
           zip -r output.ipa Payload
