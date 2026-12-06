@@ -2,13 +2,13 @@ name: Build iOS App
 
 on:
   push:
-    branches:
-      - main
+    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: macos-latest
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -20,18 +20,65 @@ jobs:
         with:
           xcode-version: 'latest-stable'
 
-      - name: Stub WidgetExtension
+      - name: Stub WidgetExtension & Patch iOS 27 SDK APIs
         run: |
-          if [ -d "WidgetExtension" ]; then
-            find WidgetExtension -name "*.swift" -exec sh -c '> "$1"' _ {} \;
-            printf '%s\n' \
-              'import WidgetKit' \
-              'import SwiftUI' \
-              '@main struct StubBundle: WidgetBundle { var body: some Widget { StubWidget() } }' \
-              'struct StubWidget: Widget { var body: some WidgetConfiguration { StaticConfiguration(kind: "Stub", provider: StubProvider()) { _ in EmptyView() } } }' \
-              'struct StubProvider: TimelineProvider { struct Entry: TimelineEntry { let date: Date }; func placeholder(in c: Context) -> Entry { Entry(date: Date()) }; func getSnapshot(in c: Context, completion: @escaping (Entry) -> Void) { completion(Entry(date: Date())) }; func getTimeline(in c: Context, completion: @escaping (Timeline<Entry>) -> Void) { completion(Timeline(entries: [Entry(date: Date())], policy: .never)) } }' \
-              > WidgetExtension/AppsWidget.swift
-          fi
+          cat << 'EOF' > patch_ios27.py
+          import glob, os
+
+          for f in glob.glob("WidgetExtension/*.swift"):
+              with open(f, "w") as fp:
+                  fp.write("import WidgetKit\nimport SwiftUI\n")
+
+          stub_path = "WidgetExtension/AppsWidget.swift"
+          if os.path.exists(stub_path):
+              with open(stub_path, "w") as fp:
+                  fp.write("""import WidgetKit
+          import SwiftUI
+
+          struct DummyProvider: TimelineProvider {
+              func placeholder(in context: Context) -> DummyEntry { DummyEntry(date: Date()) }
+              func getSnapshot(in context: Context, completion: @escaping (DummyEntry) -> ()) { completion(DummyEntry(date: Date())) }
+              func getTimeline(in context: Context, completion: @escaping (Timeline<DummyEntry>) -> ()) {
+                  completion(Timeline(entries: [DummyEntry(date: Date())], policy: .never))
+              }
+          }
+
+          struct DummyEntry: TimelineEntry { let date: Date }
+
+          @main
+          struct AppsWidgetBundle: WidgetBundle {
+              var body: some Widget { DummyWidget() }
+          }
+
+          struct DummyWidget: Widget {
+              var body: some WidgetConfiguration {
+                  StaticConfiguration(kind: "AppsWidget", provider: DummyProvider()) { _ in Text("FlekDeck") }
+              }
+          }
+          """)
+
+          sidebar_path = "LiveContainer/Tweaks/LCGuestSideBar.m"
+          if os.path.exists(sidebar_path):
+              with open(sidebar_path, "r") as fp:
+                  code = fp.read()
+              shim = """#ifndef UIVerticalBarEdge
+          typedef NS_ENUM(NSInteger, UIVerticalBarEdge) {
+              UIVerticalBarEdgeUnspecified = 0,
+              UIVerticalBarEdgeLeading = 1,
+              UIVerticalBarEdgeTrailing = 2
+          };
+          #endif
+          """
+              code = shim + "\n" + code
+              code = code.replace(
+                  "UIVerticalBarEdge edge = traits.verticalBarEdge;",
+                  "UIVerticalBarEdge edge = [traits respondsToSelector:@selector(verticalBarEdge)] ? ((NSInteger (*)(id, SEL))[traits methodForSelector:@selector(verticalBarEdge)])(traits, @selector(verticalBarEdge)) : UIVerticalBarEdgeUnspecified;"
+              )
+              with open(sidebar_path, "w") as fp:
+                  fp.write(code)
+          EOF
+          python3 patch_ios27.py
+          rm -f patch_ios27.py
 
       - name: Build unsigned IPA
         run: |
