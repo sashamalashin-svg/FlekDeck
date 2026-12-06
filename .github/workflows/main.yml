@@ -30,44 +30,89 @@ jobs:
               with open(path, "r", encoding="utf-8") as f:
                   content = f.read()
               if path.endswith("AppsWidgetConfiguration.swift"):
-                  content = "import WidgetKit\nimport AppIntents\n\nstruct AppsWidgetConfiguration: WidgetConfigurationIntent {\n    enum ShowMode: String, AppEnum {\n        case mostUsed, chosen, flekDeckOrder\n        static var typeDisplayRepresentation: TypeDisplayRepresentation = \"Show\"\n        static var caseDisplayRepresentations: [ShowMode: DisplayRepresentation] = [.mostUsed: \"Most Used\", .chosen: \"Chosen\", .flekDeckOrder: \"FlekDeck Order\"]\n    }\n    static var title: LocalizedStringResource = \"App\"\n    static var description = IntentDescription(\"Launch an app.\")\n    @Parameter(title: \"Show\", default: .mostUsed)\n    var show: ShowMode\n    @Parameter(title: \"Apps\")\n    var apps: [WidgetAppEntity]?\n}\n\nstruct WidgetAppEntity: AppEntity {\n    static var typeDisplayRepresentation: TypeDisplayRepresentation = \"App\"\n    static var defaultQuery = WidgetAppEntityQuery()\n    var id: String\n    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: \"\(id)\") }\n}\n\nstruct WidgetAppEntityQuery: EntityQuery {\n    func entities(for identifiers: [String]) async throws -> [WidgetAppEntity] { [] }\n    func suggestedEntities() async throws -> [WidgetAppEntity] { [] }\n}\n"
+                  content = (
+                      "import WidgetKit\n"
+                      "import AppIntents\n\n"
+                      "struct AppsWidgetConfiguration: WidgetConfigurationIntent {\n"
+                      "    static var title: LocalizedStringResource = \"App\"\n"
+                      "    static var description = IntentDescription(\"Launch an app.\")\n\n"
+                      "    enum ShowMode: String, AppEnum {\n"
+                      "        case mostUsed\n"
+                      "        case chosen\n"
+                      "        case flekDeckOrder\n"
+                      "        static var typeDisplayRepresentation: TypeDisplayRepresentation = \"Mode\"\n"
+                      "        static var caseDisplayRepresentations: [ShowMode: DisplayRepresentation] = [\n"
+                      "            .mostUsed: \"Most Used\",\n"
+                      "            .chosen: \"Chosen\",\n"
+                      "            .flekDeckOrder: \"FlekDeck Order\"\n"
+                      "        ]\n"
+                      "    }\n\n"
+                      "    @Parameter(title: \"Show\", default: .mostUsed)\n"
+                      "    var show: ShowMode\n\n"
+                      "    @Parameter(title: \"Apps\")\n"
+                      "    var apps: [AppEntityStub]?\n"
+                      "}\n\n"
+                      "struct AppEntityStub: AppEntity {\n"
+                      "    static var typeDisplayRepresentation: TypeDisplayRepresentation = \"App\"\n"
+                      "    static var defaultQuery = AppEntityStubQuery()\n"
+                      "    var id: String\n"
+                      "    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: \"\(id)\") }\n"
+                      "}\n\n"
+                      "struct AppEntityStubQuery: EntityQuery {\n"
+                      "    func entities(for identifiers: [String]) async throws -> [AppEntityStub] { [] }\n"
+                      "    func suggestedEntities() async throws -> [AppEntityStub] { [] }\n"
+                      "}\n"
+                  )
               else:
                   content = content.replace(".systemExtraLargePortrait", ".systemLarge")
               with open(path, "w", encoding="utf-8") as f:
                   f.write(content)
 
-          # 2. Patch LCGuestSideBar.m for UIVerticalBarEdge and UIVerticalBarEdgeUnspecified
+          # 2. Patch LCGuestSideBar.m for UIVerticalBarEdge
           sidebar_path = "LiveContainer/Tweaks/LCGuestSideBar.m"
           if os.path.exists(sidebar_path):
               with open(sidebar_path, "r", encoding="utf-8") as f:
                   content = f.read()
-              compat_header = "#import <UIKit/UIKit.h>\n#ifndef UIVerticalBarEdge\ntypedef NS_ENUM(NSInteger, UIVerticalBarEdge) {\n    UIVerticalBarEdgeUnspecified = 0,\n    UIVerticalBarEdgeNone = 0,\n    UIVerticalBarEdgeLeading = 1,\n    UIVerticalBarEdgeTrailing = 2\n};\n#endif\n"
+              compat_header = (
+                  "#import <UIKit/UIKit.h>\n"
+                  "#ifndef UIVerticalBarEdge\n"
+                  "typedef NS_ENUM(NSInteger, UIVerticalBarEdge) {\n"
+                  "    UIVerticalBarEdgeUnspecified = 0,\n"
+                  "    UIVerticalBarEdgeNone = 0,\n"
+                  "    UIVerticalBarEdgeLeading = 1,\n"
+                  "    UIVerticalBarEdgeTrailing = 2\n"
+                  "};\n"
+                  "#endif\n"
+              )
               content = compat_header + content.replace("traits.verticalBarEdge", "0")
               with open(sidebar_path, "w", encoding="utf-8") as f:
                   f.write(content)
 
-          # 3. Patch LiveContainerSwiftUI iOS 27 APIs and complex type-check
-          for path in glob.glob("LiveContainerSwiftUI/**/*.swift", recursive=True):
-              with open(path, "r", encoding="utf-8") as f:
-                  content = f.read()
-              orig = content
-              content = re.sub(r'@Environment\(\\.toolbarVerticalEdge\)\s*private\s+var\s+(\w+)', r'private var \1: Int = 0', content)
-              content = content.replace("traits.verticalBarEdge", "0")
-              content = content.replace("guard let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), urlToOpen != \"\" else {", "guard let urlToOpen, !urlToOpen.isEmpty else {")
-              if content != orig:
-                  with open(path, "w", encoding="utf-8") as f:
-                      f.write(content)
-
-          # 4. Patch MultitaskSupport iOS 27 APIs
-          for path in glob.glob("MultitaskSupport/**/*.swift", recursive=True):
-              with open(path, "r", encoding="utf-8") as f:
-                  content = f.read()
-              orig = content
-              content = re.sub(r'@Environment\(\\.toolbarVerticalEdge\)\s*private\s+var\s+(\w+)', r'private var \1: Int = 0', content)
-              content = content.replace("traits.verticalBarEdge", "0")
-              if content != orig:
-                  with open(path, "w", encoding="utf-8") as f:
-                      f.write(content)
+          # 3. Patch LiveContainerSwiftUI and MultitaskSupport iOS 27 APIs
+          for pattern in ["LiveContainerSwiftUI/**/*.swift", "MultitaskSupport/**/*.swift"]:
+              for path in glob.glob(pattern, recursive=True):
+                  with open(path, "r", encoding="utf-8") as f:
+                      content = f.read()
+                  orig = content
+                  # Replace @Environment(\.toolbarVerticalEdge) with Optional HorizontalEdge?
+                  content = re.sub(
+                      r'@Environment\(\\\.toolbarVerticalEdge\)\s*private\s+var\s+(\w+)',
+                      r'private var \1: HorizontalEdge? = nil',
+                      content
+                  )
+                  content = content.replace("traits.verticalBarEdge", "HorizontalEdge.leading")
+                  # Fix LCAppListView.swift:861 & 671
+                  content = content.replace(
+                      'guard let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), urlToOpen != "" else {',
+                      'if let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), !urlToOpen.isEmpty {'
+                  )
+                  content = content.replace(
+                      'set: { if !$0 { jitNotReadyMessage = nil } }',
+                      'set: { (val: Bool) in if !val { jitNotReadyMessage = nil } }'
+                  )
+                  if content != orig:
+                      with open(path, "w", encoding="utf-8") as f:
+                          f.write(content)
           EOF
 
       - name: Build unsigned IPA
