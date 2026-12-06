@@ -10,58 +10,162 @@ jobs:
     runs-on: macos-latest
 
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          submodules: recursive
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        submodules: recursive
 
-      - name: Set up Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: 'latest-stable'
+    - name: Select latest available Xcode
+      run: |
+        LATEST_XCODE=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1)
+        if [ -n "$LATEST_XCODE" ]; then
+          echo "Selecting $LATEST_XCODE"
+          sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+        fi
+        xcodebuild -version
 
-      - name: Stub WidgetExtension in-place
-        run: |
-          python3 -c '
-          import glob, os
-          files = sorted(glob.glob("WidgetExtension/**/*.swift", recursive=True))
-          main_written = False
-          for f in files:
-              with open(f, "r", encoding="utf-8", errors="ignore") as fp:
-                  txt = fp.read()
-              if "@main" in txt and not main_written:
-                  with open(f, "w", encoding="utf-8") as fp:
-                      fp.write("import WidgetKit\nimport SwiftUI\n\nstruct StubWidget: Widget {\n    var body: some WidgetConfiguration {\n        StaticConfiguration(kind: \"Stub\", provider: Provider()) { _ in EmptyView() }\n    }\n}\nstruct Provider: TimelineProvider {\n    struct Entry: TimelineEntry { let date = Date() }\n    func placeholder(in context: Context) -> Entry { Entry() }\n    func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) { completion(Entry()) }\n    func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) { completion(Timeline(entries: [Entry()], policy: .never)) }\n}\n@main struct StubBundle: WidgetBundle { var body: some Widget { StubWidget() } }\n")
-                  main_written = True
-              else:
-                  with open(f, "w", encoding="utf-8") as fp:
-                      fp.write("import Foundation\n")
-          '
+    - name: Patch iOS 27 SDK compatibility
+      run: |
+        python3 - << 'EOF'
+        import glob, os, re
 
-      - name: Patch LCGuestSideBar for Xcode 26 SDK
-        run: |
-          python3 -c '
-          path = "LiveContainer/Tweaks/LCGuestSideBar.m"
-          with open(path, "r") as f:
-              code = f.read()
-          header = "#import <UIKit/UIKit.h>\ntypedef NS_ENUM(NSInteger, UIVerticalBarEdge) {\n    UIVerticalBarEdgeUnspecified = 0,\n    UIVerticalBarEdgeLeading = 1,\n    UIVerticalBarEdgeTrailing = 2\n};\n"
-          code = header + code.replace(
-              "traits.verticalBarEdge",
-              "([traits respondsToSelector:@selector(verticalBarEdge)] ? ((NSInteger (*)(id, SEL))[traits methodForSelector:@selector(verticalBarEdge)])(traits, @selector(verticalBarEdge)) : UIVerticalBarEdgeUnspecified)"
-          )
-          with open(path, "w") as f:
-              f.write(code)
-          '
+        # 1. Patch Objective-C LCGuestSideBar.m
+        sidebar_m = "LiveContainer/Tweaks/LCGuestSideBar.m"
+        if os.path.exists(sidebar_m):
+            with open(sidebar_m, "r", encoding="utf-8") as f:
+                c = f.read()
+            if "UIVerticalBarEdge" in c and "typedef NS_ENUM(NSInteger, UIVerticalBarEdge)" not in c:
+                poly = (
+                    "#import <UIKit/UIKit.h>\n"
+                    "#ifndef UIVerticalBarEdgeUnspecified\n"
+                    "typedef NS_ENUM(NSInteger, UIVerticalBarEdge) {\n"
+                    "    UIVerticalBarEdgeUnspecified = 0,\n"
+                    "    UIVerticalBarEdgeLeading = 1,\n"
+                    "    UIVerticalBarEdgeTrailing = 2\n"
+                    "};\n"
+                    "#endif\n"
+                )
+                c = poly + c
+                c = c.replace(
+                    "traits.verticalBarEdge",
+                    "([traits respondsToSelector:@selector(verticalBarEdge)] ? ((NSInteger (*)(id, SEL))[traits methodForSelector:@selector(verticalBarEdge)])(traits, @selector(verticalBarEdge)) : UIVerticalBarEdgeUnspecified)"
+                )
+                with open(sidebar_m, "w", encoding="utf-8") as f:
+                    f.write(c)
 
-      - name: Build unsigned IPA
-        run: |
-          xcodebuild -project LiveContainer.xcodeproj             -scheme LiveContainer             -configuration Release             -sdk iphoneos             -derivedDataPath build             CODE_SIGNING_ALLOWED=NO             CODE_SIGNING_REQUIRED=NO             CODE_SIGN_IDENTITY=""
-          mkdir -p Payload
-          cp -r build/Build/Products/Release-iphoneos/*.app Payload/
-          zip -r output.ipa Payload
+        # 2. Patch only iOS 27 widget APIs without deleting WidgetAppList / WidgetLaunchHistory
+        apps_widget = "WidgetExtension/AppsWidget.swift"
+        if os.path.exists(apps_widget):
+            with open(apps_widget, "r", encoding="utf-8") as f:
+                c = f.read()
+            c = c.replace(".systemExtraLargePortrait", ".systemLarge")
+            with open(apps_widget, "w", encoding="utf-8") as f:
+                f.write(c)
 
-      - name: Upload IPA artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: LiveContainer-IPA
-          path: output.ipa
+        widget_cfg = "WidgetExtension/AppsWidgetConfiguration.swift"
+        if os.path.exists(widget_cfg):
+            with open(widget_cfg, "r", encoding="utf-8") as f:
+                lines = f.readlines()
+            new_lines = []
+            for line in lines:
+                if "When(" in line:
+                    new_lines.append("// " + line)
+                else:
+                    new_lines.append(line)
+            with open(widget_cfg, "w", encoding="utf-8") as f:
+                f.writelines(new_lines)
+
+        # 3. Add Swift polyfill for toolbarVerticalEdge & UITraitCollection.verticalBarEdge
+        polyfill_swift = """import SwiftUI
+        import UIKit
+
+        public enum VerticalBarEdgeCompat: Int, Hashable, Sendable {
+            case unspecified = 0
+            case leading = 1
+            case trailing = 2
+        }
+
+        private struct ToolbarVerticalEdgeKey: EnvironmentKey {
+            static let defaultValue: VerticalBarEdgeCompat = .unspecified
+        }
+
+        extension EnvironmentValues {
+            var toolbarVerticalEdge: VerticalBarEdgeCompat {
+                get { self[ToolbarVerticalEdgeKey.self] }
+                set { self[ToolbarVerticalEdgeKey.self] = newValue }
+            }
+        }
+
+        extension UITraitCollection {
+            var verticalBarEdge: VerticalBarEdgeCompat {
+                let sel = NSSelectorFromString("verticalBarEdge")
+                guard responds(to: sel), let imp = method(for: sel) else {
+                    return .unspecified
+                }
+                typealias Fn = @convention(c) (AnyObject, Selector) -> Int
+                let raw = unsafeBitCast(imp, to: Fn.self)(self, sel)
+                return VerticalBarEdgeCompat(rawValue: raw) ?? .unspecified
+            }
+        }
+        """
+        os.makedirs("LiveContainerSwiftUI", exist_ok=True)
+        with open("LiveContainerSwiftUI/iOS27Compat.swift", "w", encoding="utf-8") as f:
+            f.write(polyfill_swift)
+
+        # Inject iOS27Compat.swift into pbxproj if not present
+        pbx_path = "LiveContainer.xcodeproj/project.pbxproj"
+        if os.path.exists(pbx_path):
+            with open(pbx_path, "r", encoding="utf-8") as f:
+                pbx = f.read()
+            if "iOS27Compat.swift" not in pbx:
+                pbx = pbx.replace(
+                    "FlekCertificateImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ",
+                    "iOS27Compat.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C /* iOS27Compat.swift */; };\n\t\tA1B2C3D4E5F60718293A4B5D /* FlekCertificateImportView.swift in Sources */ = {isa = PBXBuildFile; fileRef = "
+                )
+                pbx = pbx.replace(
+                    "/* FlekCertificateImportView.swift */ = {isa = PBXFileReference;",
+                    "/* iOS27Compat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOS27Compat.swift; sourceTree = \"<group>\"; };\n\t\tA1B2C3D4E5F60718293A4B5E /* FlekCertificateImportView.swift */ = {isa = PBXFileReference;"
+                )
+                pbx = pbx.replace(
+                    "/* FlekCertificateImportView.swift */,",
+                    "/* iOS27Compat.swift */,\n\t\t\t\t/* FlekCertificateImportView.swift */,"
+                )
+                pbx = pbx.replace(
+                    "/* FlekCertificateImportView.swift in Sources */,",
+                    "/* iOS27Compat.swift in Sources */,\n\t\t\t\t/* FlekCertificateImportView.swift in Sources */,"
+                )
+                with open(pbx_path, "w", encoding="utf-8") as f:
+                    f.write(pbx)
+
+        # 4. Simplify complex expression in LCAppListView.swift:861
+        applist_view = "LiveContainerSwiftUI/Views/AppList/LCAppListView.swift"
+        if os.path.exists(applist_view):
+            with open(applist_view, "r", encoding="utf-8") as f:
+                c = f.read()
+            c = c.replace(
+                'guard let urlToOpen = await webViewUrlInput.open(initVal: url.absoluteString), urlToOpen != "" else {',
+                'let initialUrlString: String = url.absoluteString\n                    guard let urlToOpen = await webViewUrlInput.open(initVal: initialUrlString), !urlToOpen.isEmpty else {'
+            )
+            with open(applist_view, "w", encoding="utf-8") as f:
+                f.write(c)
+        EOF
+
+    - name: Build unsigned IPA
+      run: |
+        xcodebuild -project LiveContainer.xcodeproj \
+          -scheme LiveContainer \
+          -configuration Release \
+          -sdk iphoneos \
+          -derivedDataPath build \
+          CODE_SIGNING_ALLOWED=NO \
+          CODE_SIGNING_REQUIRED=NO \
+          CODE_SIGN_IDENTITY=""
+        mkdir -p Payload
+        cp -r build/Build/Products/Release-iphoneos/*.app Payload/
+        zip -r output.ipa Payload
+
+    - name: Upload IPA artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: LiveContainer-IPA
+        path: output.ipa
