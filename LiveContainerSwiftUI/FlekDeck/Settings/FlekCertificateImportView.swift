@@ -227,59 +227,36 @@ struct FlekCertificateImportView: View {
         dismiss()
     }
 
-    /// What is wrong with the pair, or nil when it can be imported. The first
-    /// problem found is the one shown, in this order. A mismatch caught here
-    /// would otherwise only show up later, as apps that will not launch.
-    private func problem(profile profileData: Data, certificate: Data) -> ImportProblem? {
-        guard let profile = LCProvisioningProfile(data: profileData) else {
-            return .profileInvalid
-        }
-        // Opened by ZSign, as JIT-less signing will open it, so a certificate
-        // that passes here is one FlekDeck can actually use. It fails the same
-        // way for a wrong password and for a file that is no .p12 at all.
-        guard let info = LCUtils.getCertInfo(withKeyData: certificate, password: password),
-              let certificateTeamID = info["teamId"] as? String else {
-            return .certUnreadable
-        }
-        if !profile.isDevelopment {
-            return .profileNotDevelopment
-        }
-        if let name = info["commonName"] as? String, !Self.isDevelopmentCertificateName(name) {
-            return .certNotDevelopment
-        }
-        if let expiry = info["notAfter"] as? Date, expiry < Date() {
-            return .certExpired
-        }
-        if profile.isExpired {
-            return .profileExpired
-        }
-        if certificateTeamID != profile.teamID {
-            return .profileMismatch
-        }
-        if let appTeamID = Self.installedTeamID, appTeamID != certificateTeamID {
-            return .appMismatch
-        }
-        return nil
-    }
+     private func problem(profile profileData: Data, certificate: Data) -> ImportProblem? {
+        guard let profile = LCProvisioningProfile(data: profileData) else {
+            return .profileInvalid
+        }
+        guard let info = LCUtils.getCertInfo(withKeyData: certificate, password: password),
+              let certificateTeamID = info["teamId"] as? String else {
+            return .certUnreadable
+        }
+        if let expiry = info["notAfter"] as? Date, expiry < Date() {
+            return .certExpired
+        }
+        if profile.isExpired {
+            return .profileExpired
+        }
+        if certificateTeamID != profile.teamID {
+            return .profileMismatch
+        }
+        if let appTeamID = Self.installedTeamID, appTeamID != certificateTeamID {
+            return .appMismatch
+        }
+        return nil
+    }
 
-    /// Whether a certificate's common name is a development certificate's.
-    /// Apple names its iOS development certificates "Apple Development: …" and
-    /// the older ones "iPhone Developer: …"; distribution, enterprise and Mac
-    /// certificates all read otherwise.
-    private static func isDevelopmentCertificateName(_ commonName: String) -> Bool {
-        commonName.hasPrefix("Apple Development:") || commonName.hasPrefix("iPhone Developer:")
-    }
-
-    /// The team that signed the FlekDeck running now, from its own
-    /// entitlements, as the JIT-Less diagnosis page reads it. Nil when the app
-    /// carries none, which leaves that one check out.
-    private static var installedTeamID: String? {
-        let task = SecTaskCreateFromSelf(nil)
-        guard let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.team-identifier" as CFString, nil) else {
-            return nil
-        }
-        return value.takeRetainedValue() as? String
-    }
+    private static var installedTeamID: String? {
+        let task = SecTaskCreateFromSelf(nil)
+        guard let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.team-identifier" as CFString, nil) else {
+            return nil
+        }
+        return value.takeRetainedValue() as? String
+    }
 }
 
 /// The way to FlekDeck without importing anything: a FlekSt0re install, whose
