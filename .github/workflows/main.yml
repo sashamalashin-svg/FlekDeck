@@ -20,15 +20,14 @@ jobs:
         with:
           xcode-version: 'latest-stable'
 
-      - name: Remove WidgetExtension from target build
+      - name: Remove WidgetExtension from project
         run: |
           python3 -c '
-          import re
           with open("LiveContainer.xcodeproj/project.pbxproj", "r") as f:
               text = f.read()
-          text = re.sub(r"[^\n]*WidgetExtension\.appex[^\n]*\n", "", text)
+          lines = [line for line in text.splitlines() if "WidgetExtension" not in line]
           with open("LiveContainer.xcodeproj/project.pbxproj", "w") as f:
-              f.write(text)
+              f.write("\n".join(lines))
           '
 
       - name: Build unsigned IPA
@@ -38,7 +37,6 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath build \
-            IPHONEOS_DEPLOYMENT_TARGET=16.0 \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY=""
